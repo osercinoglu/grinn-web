@@ -1,0 +1,295 @@
+# gRINN alert rules, generated layout; edit freely.
+# Each SQL row becomes one alert instance (text columns = labels), so every
+# job/worker gets its own Pushover notification. Rules look back 6 hours.
+# Annotations use {{ .Labels.x }} (not the dollar form, which Grafana would
+# read as an environment variable in provisioning files).
+apiVersion: 1
+groups:
+- orgId: 1
+  name: grinn-jobs
+  folder: gRINN alerts
+  interval: 1m
+  rules:
+  - uid: grinn-job-submitted
+    title: New job submitted
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: KeepLast
+    isPaused: false
+    labels:
+      notify: jobs
+    annotations:
+      summary: '📥 {{ .Labels.job_id }} ({{ .Labels.job_name }}) was submitted.
+
+        ${GRINN_PUBLIC_URL}/monitor/{{ .Labels.job_id }}'
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 21600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          -- One alert instance per job; string columns become labels.
+          SELECT id AS job_id, COALESCE(NULLIF(job_name, ''), '-') AS job_name, 1 AS value
+          FROM jobs
+          WHERE created_at > NOW() - INTERVAL '6 hours'
+            AND status IN ('queued', 'running', 'completed', 'failed', 'cancelled')
+            AND COALESCE(current_step, '') NOT IN ('Submission abandoned', 'Submission aborted')
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: grinn-job-started
+    title: Job started
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: KeepLast
+    isPaused: false
+    labels:
+      notify: jobs
+    annotations:
+      summary: '▶️ {{ .Labels.job_id }} ({{ .Labels.job_name }}) started on {{ .Labels.worker }}.
+
+        ${GRINN_PUBLIC_URL}/monitor/{{ .Labels.job_id }}'
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 21600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          SELECT id AS job_id, COALESCE(NULLIF(job_name, ''), '-') AS job_name,
+                 COALESCE(worker_host, '?') AS worker, 1 AS value
+          FROM jobs
+          WHERE started_at > NOW() - INTERVAL '6 hours'
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: grinn-job-completed
+    title: Job completed
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: KeepLast
+    isPaused: false
+    labels:
+      notify: jobs
+    annotations:
+      summary: '✅ {{ .Labels.job_id }} ({{ .Labels.job_name }}) completed in {{ .Labels.minutes }} min.
+
+        ${GRINN_PUBLIC_URL}/monitor/{{ .Labels.job_id }}'
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 21600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          SELECT id AS job_id, COALESCE(NULLIF(job_name, ''), '-') AS job_name,
+                 COALESCE(ROUND(EXTRACT(EPOCH FROM (completed_at - started_at)) / 60)::text, '?') AS minutes,
+                 1 AS value
+          FROM jobs
+          WHERE status = 'completed'
+            AND completed_at > NOW() - INTERVAL '6 hours'
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: grinn-job-failed
+    title: Job failed
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: KeepLast
+    isPaused: false
+    labels:
+      notify: failure
+    annotations:
+      summary: '❌ {{ .Labels.job_id }} ({{ .Labels.job_name }}) {{ .Labels.status }}: {{ .Labels.error }}
+
+        ${GRINN_PUBLIC_URL}/monitor/{{ .Labels.job_id }}'
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 21600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          SELECT id AS job_id, COALESCE(NULLIF(job_name, ''), '-') AS job_name, status,
+                 LEFT(COALESCE(error_message, current_step, 'no error message'), 200) AS error,
+                 1 AS value
+          FROM jobs
+          WHERE status IN ('failed', 'cancelled')
+            AND completed_at > NOW() - INTERVAL '6 hours'
+            AND COALESCE(current_step, '') NOT IN ('Submission abandoned', 'Submission aborted')
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: grinn-job-queued-long
+    title: Job waiting in queue
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: KeepLast
+    isPaused: false
+    labels:
+      notify: ops
+    annotations:
+      summary: '⏳ {{ .Labels.job_id }} ({{ .Labels.job_name }}) has been queued for over 2 hours. Are the workers up?
+
+        ${GRINN_PUBLIC_URL}/monitor/{{ .Labels.job_id }}'
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 21600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          SELECT id AS job_id, COALESCE(NULLIF(job_name, ''), '-') AS job_name, 1 AS value
+          FROM jobs
+          WHERE status = 'queued'
+            AND created_at < NOW() - INTERVAL '2 hours'
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: grinn-worker-offline
+    title: Worker offline
+    condition: C
+    for: 2m
+    noDataState: OK
+    execErrState: KeepLast
+    isPaused: false
+    labels:
+      notify: ops
+    annotations:
+      summary: 🖥️ Worker {{ .Labels.worker_id }} ({{ .Labels.hostname }}, {{ .Labels.facility }}) is offline.
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 21600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          -- Ignores workers that have been gone for over a week (retired machines).
+          SELECT worker_id, COALESCE(hostname, '?') AS hostname,
+                 COALESCE(facility_name, '?') AS facility, 1 AS value
+          FROM workers
+          WHERE status <> 'online'
+            AND last_heartbeat > NOW() - INTERVAL '7 days'
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: grinn-db-unreachable
+    title: Job database unreachable
+    condition: C
+    for: 3m
+    noDataState: OK
+    execErrState: Alerting
+    isPaused: false
+    labels:
+      notify: ops
+    annotations:
+      summary: 🛑 Grafana cannot query the gRINN job database. Check the postgres container.
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: grinn-pg
+      model:
+        refId: A
+        format: table
+        rawQuery: true
+        editorMode: code
+        rawSql: |
+          -- Never above 0 when the query works; fires through execErrState when it fails.
+          SELECT 0 AS value FROM jobs LIMIT 1
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0

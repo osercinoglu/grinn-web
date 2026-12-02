@@ -5,12 +5,14 @@ services:
     environment:
       POSTGRES_DB: grinn_web
       POSTGRES_USER: grinn_user
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-grinn_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.frontend}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     ports:
-      - "5432:5432"
+      # Remote workers need this port. Restrict it: set POSTGRES_BIND_ADDR to a
+      # VPN/private interface IP if you have one, and firewall it to worker IPs.
+      - "${POSTGRES_BIND_ADDR:-0.0.0.0}:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U grinn_user -d grinn_web"]
       interval: 10s
@@ -21,14 +23,17 @@ services:
   # Redis for job queue - MUST be accessible from remote workers
   redis:
     image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.frontend}
     ports:
-      - "6379:6379"
+      # Remote workers need this port; same advice as POSTGRES_BIND_ADDR.
+      - "${REDIS_BIND_ADDR:-0.0.0.0}:6379:6379"
     volumes:
       - redis_data:/data
-    # Configure Redis to accept remote connections
-    command: redis-server --bind 0.0.0.0 --protected-mode no --requirepass ${REDIS_PASSWORD:-}
+    # Accept remote connections, but only with the password.
+    command: ["sh", "-c", "exec redis-server --bind 0.0.0.0 --requirepass \"$$REDIS_PASSWORD\""]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -45,11 +50,11 @@ services:
       - "8050:8050"  # Backend API
       - "8051:8051"  # Frontend Dashboard
     environment:
-      - DATABASE_URL=postgresql://grinn_user:${POSTGRES_PASSWORD:-grinn_password}@postgres:5432/grinn_web
+      - DATABASE_URL=postgresql://grinn_user:${POSTGRES_PASSWORD}@postgres:5432/grinn_web
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_DB=0
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
       - BACKEND_HOST=0.0.0.0
       - BACKEND_PORT=8050
       - BACKEND_URL=http://localhost:8050
@@ -103,6 +108,65 @@ services:
     profiles:
       - dashboard
 
+  # --- Monitoring (opt-in: add COMPOSE_PROFILES=monitoring to .env.frontend) ---
+  # One-shot: creates/updates the read-only "grafana_reader" Postgres role.
+  grafana-db-init:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+    volumes:
+      - ./docker/grafana/create-readonly-user.sh:/create-readonly-user.sh:ro
+    entrypoint: ["sh", "/create-readonly-user.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    profiles:
+      - monitoring
+
+  # Grafana: job dashboard + Pushover alerts. Reads the DB as grafana_reader.
+  # Bound to localhost by default; reach it with an SSH tunnel
+  # (ssh -L 3000:localhost:3000 <server>) or put it behind your HTTPS proxy.
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:13.1.1}
+    entrypoint: ["sh", "/grinn-entrypoint.sh"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Read by the provisioning files in docker/grafana/provisioning
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+      PUSHOVER_USER_KEY: ${PUSHOVER_USER_KEY:-}
+      PUSHOVER_APP_TOKEN: ${PUSHOVER_APP_TOKEN:-}
+      PUSHOVER_DEVICE: ${PUSHOVER_DEVICE:-}
+      GRINN_PUBLIC_URL: ${GRINN_PUBLIC_URL:-https://grinn.bio-cloud.site}
+    ports:
+      - "${GRAFANA_BIND_ADDR:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/entrypoint.sh:/grinn-entrypoint.sh:ro
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/etc/grafana/grinn-dashboards:ro
+    depends_on:
+      grafana-db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    profiles:
+      - monitoring
+
 volumes:
   postgres_data:
     driver: local
@@ -111,6 +175,8 @@ volumes:
   webapp_logs:
     driver: local
   grinn_dashboard_logs:
+    driver: local
+  grafana_data:
     driver: local
 
 networks:

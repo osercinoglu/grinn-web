@@ -35,8 +35,8 @@ celery_app = Celery('grinn_worker')
 
 # Configure Celery - use config for Redis connection to support Docker deployment
 celery_config = {
-    'broker_url': f'redis://{config.redis_host}:{config.redis_port}/0',
-    'result_backend': f'redis://{config.redis_host}:{config.redis_port}/0',
+    'broker_url': config.celery_broker_url,
+    'result_backend': config.celery_result_backend,
     'task_serializer': 'json',
     'accept_content': ['json'],
     'result_serializer': 'json',

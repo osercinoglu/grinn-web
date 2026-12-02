@@ -1,0 +1,20 @@
+# Values like ${GRAFANA_DB_PASSWORD} are filled in by Grafana from its
+# environment (passed through from .env by docker compose).
+apiVersion: 1
+datasources:
+  - name: gRINN Postgres
+    uid: grinn-pg
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: grafana_reader
+    isDefault: true
+    editable: false
+    jsonData:
+      database: grinn_web
+      sslmode: disable
+      postgresVersion: 1500
+      timescaledb: false
+      maxOpenConns: 5
+    secureJsonData:
+      password: ${GRAFANA_DB_PASSWORD}

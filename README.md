@@ -410,6 +410,11 @@ sudo ufw allow 443/tcp   # HTTPS (if configured)
 
 ### Monitoring
 
+**Job dashboard and Pushover alerts:** an optional Grafana service shows live job
+and worker status and pushes job events (submitted, started, completed, failed,
+worker offline) to your phone via Pushover. Setup and the security upgrade
+checklist (Redis and Postgres now require passwords): [docs/monitoring.md](docs/monitoring.md).
+
 **Frontend Monitoring:**
 ```bash
 # Check all services
@@ -431,8 +436,8 @@ docker-compose -f docker-compose.worker.yml logs -f worker
 
 **Job Queue Monitoring:**
 ```bash
-# Connect to Redis
-docker-compose -f docker-compose.frontend.yml exec redis redis-cli
+# Connect to Redis (password required)
+docker-compose -f docker-compose.frontend.yml exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning'
 > INFO
 > LLEN grinn_tasks  # Check queue length
 ```

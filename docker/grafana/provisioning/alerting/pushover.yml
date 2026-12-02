@@ -1,0 +1,79 @@
+# Pushover contact points, message template and routing for gRINN alerts.
+# PUSHOVER_* values are read from .env (passed through by docker compose).
+# Avoid literal dollar signs anywhere else in this file: Grafana treats them as
+# environment variables.
+apiVersion: 1
+
+templates:
+  - orgId: 1
+    name: grinn-pushover
+    template: |
+      {{ define "grinn.title" }}{{ if eq .Status "resolved" }}Resolved: {{ end }}gRINN · {{ .CommonLabels.alertname }}{{ end }}
+      {{ define "grinn.message" }}{{ range .Alerts }}{{ if eq .Status "resolved" }}✅ {{ end }}{{ .Annotations.summary }}
+      {{ end }}{{ end }}
+
+contactPoints:
+  # Routine job events: submitted / started / completed. Normal priority.
+  - orgId: 1
+    name: gRINN Pushover - jobs
+    receivers:
+      - uid: grinn-pushover-jobs
+        type: pushover
+        disableResolveMessage: true
+        settings:
+          userKey: ${PUSHOVER_USER_KEY}
+          apiToken: ${PUSHOVER_APP_TOKEN}
+          device: ${PUSHOVER_DEVICE}
+          priority: "0"
+          title: '{{ template "grinn.title" . }}'
+          message: '{{ template "grinn.message" . }}'
+  # Job failures. High priority (bypasses Pushover quiet hours).
+  - orgId: 1
+    name: gRINN Pushover - failures
+    receivers:
+      - uid: grinn-pushover-failures
+        type: pushover
+        disableResolveMessage: true
+        settings:
+          userKey: ${PUSHOVER_USER_KEY}
+          apiToken: ${PUSHOVER_APP_TOKEN}
+          device: ${PUSHOVER_DEVICE}
+          priority: "1"
+          title: '{{ template "grinn.title" . }}'
+          message: '{{ template "grinn.message" . }}'
+  # Infrastructure problems (worker offline, DB unreachable, stuck queue).
+  # These also tell you when the problem clears.
+  - orgId: 1
+    name: gRINN Pushover - ops
+    receivers:
+      - uid: grinn-pushover-ops
+        type: pushover
+        disableResolveMessage: false
+        settings:
+          userKey: ${PUSHOVER_USER_KEY}
+          apiToken: ${PUSHOVER_APP_TOKEN}
+          device: ${PUSHOVER_DEVICE}
+          priority: "1"
+          okPriority: "0"
+          title: '{{ template "grinn.title" . }}'
+          message: '{{ template "grinn.message" . }}'
+
+policies:
+  - orgId: 1
+    receiver: gRINN Pushover - jobs
+    # One notification per job (or per worker) and alert type.
+    group_by: ['alertname', 'job_id', 'worker_id']
+    group_wait: 10s
+    group_interval: 1m
+    # Job alerts stay "firing" for the 6 h look-back window of their rule;
+    # a longer repeat interval means each event is pushed exactly once.
+    repeat_interval: 12h
+    routes:
+      - receiver: gRINN Pushover - failures
+        object_matchers:
+          - ['notify', '=', 'failure']
+      - receiver: gRINN Pushover - ops
+        object_matchers:
+          - ['notify', '=', 'ops']
+        # Remind once a day while an infrastructure problem persists.
+        repeat_interval: 24h
