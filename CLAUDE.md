@@ -23,6 +23,7 @@ The frontend is a single huge `dash` app (`frontend/app.py`, ~6.7k lines). The b
   - `worker_registry.py` — Redis-backed registration/heartbeat tracker.
   - `pdb_validation.py` — pre-upload checks; rejects mmCIF.
   - `notifications.py` — SMTP-based email on job completion (no-op if `SMTP_HOST` blank).
+- `docker/grafana/` — optional Grafana (compose profile `monitoring`): read-only `grafana_reader` DB role, job dashboard, Pushover alert rules as SQL. Secrets come from `.env` via env interpolation; never put a literal `$` in its provisioning YAML. See `docs/monitoring.md`.
 - `scripts/inspect_sim.py` — standalone preflight checker users run on their own bundle *before* uploading. Linked from the UI at `/help#3.7-pre-flight-inspection-tool`; also served raw via Dash as a downloadable file. Don't add server-side imports.
 - `standalone-worker.py` — alternative entry point for remote workers that don't want to run `docker-compose.worker.yml`. Discovers `grinn:gromacs-*` images on the local Docker daemon.
 - `shared/migrations/*.sql` — applied by `DatabaseManager.init_db()` against Postgres. SQLite path uses `create_all()` only.
@@ -75,6 +76,8 @@ There is no test suite. `pytest` is in `requirements.txt` but no `tests/` direct
 **Backend API auth.** The backend port is reachable from the internet, so a `before_request` gate (`shared/api_auth.py`) requires `X-Internal-Token` == `INTERNAL_API_TOKEN` on every route except an allowlist: `/api/health`, `GET /api/jobs/<id>/download`, `/api/dashboard/<job_id>/*`, and worker register/heartbeat. The Dash app sends the header through `backend_api` in `frontend/app.py`; use it (not bare `requests`) for any new backend call, and extend the allowlist only for routes that browsers, dashboards or remote workers call directly. It fails closed: no token set means protected routes return 401.
 
 **Abandoned submissions.** Jobs left in `PENDING`/`UPLOADING` (aborted UI submits, scripts calling only `create-job`) are failed and their inputs deleted after `STALE_SUBMISSION_MINUTES` by the `expire_stale_submissions` beat task; the UI also calls `POST /api/jobs/<id>/abort` when a submit breaks off before `/start`.
+
+**Redis auth.** Every Redis client (Celery broker/result backend in `tasks.py`, `JobQueue`, the worker-registry client in `api.py`) is built from `REDIS_HOST/PORT/DB/PASSWORD` in `Config`; `CELERY_BROKER_URL`/`CELERY_RESULT_BACKEND` env vars are deliberately not read. Any new Redis client must pass `password=config.redis_password or None`. The compose files require `REDIS_PASSWORD` and `POSTGRES_PASSWORD`.
 
 **Worker auth.** `WORKER_REGISTRATION_TOKEN` must match between frontend `.env` and worker `.env.worker`. Workers register via `POST /api/workers/register`, then heartbeat. The registry lives in Redis (keys under `grinn:worker:*`), with periodic sync to the Postgres `workers` table for capacity tracking.
 

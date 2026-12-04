@@ -8,6 +8,7 @@ import stat
 import socket
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import quote
 import logging
 
 # World-writable permissions for directories (rwxrwxrwx)
@@ -64,6 +65,7 @@ class Config:
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_db: int = 0
+    redis_password: str = ""
     celery_broker_url: str = None
     celery_result_backend: str = None
     
@@ -195,15 +197,18 @@ class Config:
         except ValueError as e:
             logging.warning(f"Invalid REDIS_DB value: {os.getenv('REDIS_DB')}. Using default: {self.redis_db}")
         
+        # REDIS_PASSWORD must match the server's requirepass. Every Redis
+        # client (Celery broker/backend, job queue, worker registry) builds its
+        # connection from these fields, so the password lives in one place.
+        self.redis_password = os.getenv("REDIS_PASSWORD", self.redis_password) or ""
+
+        # Broker/result URLs are always derived from REDIS_* (CELERY_BROKER_URL /
+        # CELERY_RESULT_BACKEND env vars were never actually read; keep it that
+        # way so a stale URL in an old .env can't override the password).
         if not self.celery_broker_url:
-            self.celery_broker_url = f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
-        else:
-            self.celery_broker_url = os.getenv("CELERY_BROKER_URL", self.celery_broker_url)
-            
+            self.celery_broker_url = self.redis_url
         if not self.celery_result_backend:
-            self.celery_result_backend = f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
-        else:
-            self.celery_result_backend = os.getenv("CELERY_RESULT_BACKEND", self.celery_result_backend)
+            self.celery_result_backend = self.redis_url
         
         # Local storage - use environment variable or smart default
         env_storage_path = os.getenv("STORAGE_PATH")
@@ -415,8 +420,9 @@ class Config:
     
     @property
     def redis_url(self) -> str:
-        """Get Redis URL for connections."""
-        return f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
+        """Get Redis URL for connections (includes the password when set)."""
+        auth = f":{quote(self.redis_password, safe='')}@" if self.redis_password else ""
+        return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
     
     @property
     def backend_url(self) -> str:

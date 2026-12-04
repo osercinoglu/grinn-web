@@ -8,13 +8,13 @@ services:
     user: root  # Required for Docker socket access
     environment:
       # Database connection to frontend server
-      - DATABASE_URL=postgresql://grinn_user:${POSTGRES_PASSWORD:-grinn_password}@${FRONTEND_HOST}:5432/grinn_web
+      - DATABASE_URL=postgresql://grinn_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.worker}@${FRONTEND_HOST}:5432/grinn_web
       
       # Redis connection to frontend server  
       - REDIS_HOST=${FRONTEND_HOST}
       - REDIS_PORT=6379
       - REDIS_DB=0
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.worker}
       
       # Local storage configuration (NFS mount from frontend)
       - STORAGE_PATH=/data/grinn-jobs
